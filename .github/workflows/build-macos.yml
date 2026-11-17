@@ -1,0 +1,39 @@
+name: Build macOS (Universal)
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES="arm64;x86_64"
+
+      - name: Build
+        run: cmake --build build --config Release -j4
+
+      - name: Verify universal binaries
+        run: |
+          lipo -info build/TimeBender_artefacts/Release/AU/TimeBender.component/Contents/MacOS/TimeBender
+          lipo -info build/TimeBender_artefacts/Release/VST3/TimeBender.vst3/Contents/MacOS/TimeBender
+
+      - name: Ad-hoc sign
+        run: |
+          codesign --force --deep -s - build/TimeBender_artefacts/Release/AU/TimeBender.component
+          codesign --force --deep -s - build/TimeBender_artefacts/Release/VST3/TimeBender.vst3
+
+      - name: Package
+        run: |
+          mkdir dist
+          cp -R build/TimeBender_artefacts/Release/AU/TimeBender.component dist/
+          cp -R build/TimeBender_artefacts/Release/VST3/TimeBender.vst3 dist/
+          cd dist && ditto -c -k --keepParent . ../TimeBender-macOS-universal.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TimeBender-macOS-universal
+          path: TimeBender-macOS-universal.zip
