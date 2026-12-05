@@ -13,8 +13,9 @@ namespace
     void setAccent (Component& c, Colour col) { c.getProperties().set ("accent", (int64) col.getARGB()); }
 
     // Fixed design layout (the editor scales it)
-    const Rectangle<int> kOffsetCtl { 20, 362, 256, 256 };
-    const Rectangle<int> kGrooveCtl { 284, 362, 256, 256 };
+    const Rectangle<int> kControls  { 20, 362, 520, 256 };   // both faders, forming a V
+    const Rectangle<int> kOffsetCtl { 20, 362, 260, 256 };
+    const Rectangle<int> kGrooveCtl { 280, 362, 260, 256 };
     const Rectangle<int> kOffsetInfo { 20, 176, 256, 176 };
     const Rectangle<int> kGrooveInfo { 284, 176, 256, 176 };
 
@@ -193,8 +194,8 @@ void IconButton::paintButton (Graphics& g, bool over, bool down)
 }
 
 //==============================================================================
-DiagonalFader::DiagonalFader (RangedAudioParameter& p, Colour c, bool bip, String lo, String hi)
-    : param (p), colour (c), bipolar (bip), minLabel (std::move (lo)), maxLabel (std::move (hi)),
+DiagonalFader::DiagonalFader (RangedAudioParameter& p, Colour c, bool bip, bool mir, String lo, String hi)
+    : param (p), colour (c), bipolar (bip), mirrored (mir), minLabel (std::move (lo)), maxLabel (std::move (hi)),
       attachment (p, [this] (float v) { value = v; repaint(); }, nullptr)
 {
     attachment.sendInitialUpdate();
@@ -203,11 +204,15 @@ DiagonalFader::DiagonalFader (RangedAudioParameter& p, Colour c, bool bip, Strin
 
 Line<float> DiagonalFader::rail() const
 {
-    // square region so the rail is exactly 45°
-    const auto b = getLocalBounds().toFloat().reduced (26.0f);
+    // Square region so the rail is exactly 45°, pushed toward the inner edge so the
+    // bottom ends of a normal + mirrored pair meet in the middle (the point of the V).
+    auto b = getLocalBounds().toFloat().withTrimmedTop (20.0f).withTrimmedBottom (22.0f);
+    b = mirrored ? b.withTrimmedLeft (26.0f).withTrimmedRight (12.0f)
+                 : b.withTrimmedLeft (12.0f).withTrimmedRight (26.0f);
     const float side = jmin (b.getWidth(), b.getHeight());
-    const auto sq = Rectangle<float> (side, side).withCentre (b.getCentre());
-    return { sq.getBottomLeft(), sq.getTopRight() };
+    const auto sq = Rectangle<float> (side, side).withPosition (mirrored ? b.getRight() - side : b.getX(), b.getBottom() - side);
+    return mirrored ? Line<float> (sq.getBottomRight(), sq.getTopLeft())
+                    : Line<float> (sq.getBottomLeft(),  sq.getTopRight());
 }
 
 float DiagonalFader::project (juce::Point<float> pt) const
@@ -267,7 +272,8 @@ void DiagonalFader::paint (Graphics& g)
     const auto l = rail();
     const auto a = l.getStart(), b = l.getEnd();
     const auto dir = (b - a) / l.getLength();
-    const juce::Point<float> perp { dir.y, -dir.x };          // towards the upper-left
+    // tick side: the inside of the V
+    const juce::Point<float> perp = mirrored ? juce::Point<float> { -dir.y, dir.x } : juce::Point<float> { dir.y, -dir.x };
     const float n = norm();
     auto at = [&] (float t) { return a + (b - a) * t; };
 
@@ -321,8 +327,16 @@ void DiagonalFader::paint (Graphics& g)
     // end labels
     g.setFont (ui::mono (11.0f, true));
     g.setColour (ui::dim);
-    g.drawText (minLabel, Rectangle<float> (a.x - 22.0f, a.y + 8.0f, 44.0f, 14.0f), Justification::centred, false);
-    g.drawText (maxLabel, Rectangle<float> (b.x - 22.0f, b.y - 22.0f, 44.0f, 14.0f), Justification::centred, false);
+    if (mirrored)
+    {
+        g.drawText (minLabel, Rectangle<float> (a.x - 64.0f, a.y + 4.0f, 50.0f, 14.0f), Justification::centredRight, false);
+        g.drawText (maxLabel, Rectangle<float> (b.x - 64.0f, b.y - 7.0f, 50.0f, 14.0f), Justification::centredRight, false);
+    }
+    else
+    {
+        g.drawText (minLabel, Rectangle<float> (a.x + 14.0f, a.y + 4.0f, 50.0f, 14.0f), Justification::centredLeft, false);
+        g.drawText (maxLabel, Rectangle<float> (b.x + 14.0f, b.y - 7.0f, 50.0f, 14.0f), Justification::centredLeft, false);
+    }
 }
 
 //==============================================================================
@@ -506,8 +520,8 @@ void TelemetryStrip::paint (Graphics& g)
 //==============================================================================
 MainContent::MainContent (TimeBenderProcessor& p)
     : proc (p),
-      offsetFader (*proc.apvts.getParameter ("shift"),   ui::amber, true,  "-100", "+100"),
-      grooveFader (*proc.apvts.getParameter ("shuffle"), ui::blue,  false, "0",    "MAX")
+      offsetFader (*proc.apvts.getParameter ("shift"),   ui::amber, true,  true,  "-100", "+100"),
+      grooveFader (*proc.apvts.getParameter ("shuffle"), ui::blue,  false, false, "0",    "MAX")
 {
     setLookAndFeel (&lnf);
 
@@ -618,8 +632,13 @@ void MainContent::paint (Graphics& g)
     // panels behind the child components (shadows can't be drawn by the children themselves)
     ui::pane (g, kOffsetInfo.toFloat(), ui::amber, "time offset");
     ui::pane (g, kGrooveInfo.toFloat(), ui::blue, "groove");
-    ui::pane (g, kOffsetCtl.toFloat(), ui::amber, "offset");
-    ui::pane (g, kGrooveCtl.toFloat(), ui::blue, "groove amount");
+    ui::pane (g, kControls.toFloat(), ui::amber, "offset");
+    {
+        const auto r = kControls.toFloat();
+        ui::tag (g, "groove amount", { r.getRight() - 210.0f, r.getY() + 12.0f, 172.0f, 18.0f }, ui::dim, 10.5f, Justification::centredRight);
+        g.setColour (ui::blue);
+        g.fillEllipse (Rectangle<float> (7.0f, 7.0f).withCentre ({ r.getRight() - 26.0f, r.getY() + 21.0f }));
+    }
     ui::tag (g, "rate", { 72.0f, 576.0f, 40.0f, 30.0f }, ui::dim, 10.0f, Justification::centred);
 }
 
@@ -637,12 +656,12 @@ void MainContent::resized()
     offsetPane.setBounds (kOffsetInfo);
     groovePane.setBounds (kGrooveInfo);
 
-    offsetFader.setBounds (kOffsetCtl.getX() + 8, kOffsetCtl.getY() + 26, 240, 182);
+    offsetFader.setBounds (kOffsetCtl.getX() + 8, kOffsetCtl.getY() + 26, kOffsetCtl.getWidth() - 8, 178);
     minusButton.setBounds (kOffsetCtl.getX() + 8, 570, 48, 42);
     rateBox.setBounds     (kOffsetCtl.getX() + 94, 574, 108, 34);
     plusButton.setBounds  (kOffsetCtl.getRight() - 56, 570, 48, 42);
 
-    grooveFader.setBounds (kGrooveCtl.getX() + 8, kGrooveCtl.getY() + 26, 240, 182);
+    grooveFader.setBounds (kGrooveCtl.getX(), kGrooveCtl.getY() + 26, kGrooveCtl.getWidth() - 8, 178);
     feelBox.setBounds     (kGrooveCtl.getX() + 12, 574, 232, 34);
 
     telemetry.setBounds (20, 630, 520, 56);

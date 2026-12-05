@@ -54,13 +54,14 @@ private:
 };
 
 //==============================================================================
-// Fader that travels on a 45° diagonal, bottom-left (min) to top-right (max).
+// Fader that travels on a 45° diagonal, bottom (min) to top (max).
 // Drag the thumb for relative moves (Shift = fine), click the rail to jump,
 // scroll for single steps, double-click to reset.
 class DiagonalFader : public juce::Component
 {
 public:
-    DiagonalFader (juce::RangedAudioParameter&, juce::Colour, bool bipolar, juce::String minLabel, juce::String maxLabel);
+    // mirrored = rail runs bottom-right (min) to top-left (max); two faders, one mirrored, form a V.
+    DiagonalFader (juce::RangedAudioParameter&, juce::Colour, bool bipolar, bool mirrored, juce::String minLabel, juce::String maxLabel);
     void paint (juce::Graphics&) override;
     void mouseDown (const juce::MouseEvent&) override;
     void mouseDrag (const juce::MouseEvent&) override;
@@ -76,7 +77,7 @@ private:
 
     juce::RangedAudioParameter& param;
     juce::Colour colour;
-    bool bipolar;
+    bool bipolar, mirrored;
     juce::String minLabel, maxLabel;
     float value = 0.0f, dragStartNorm = 0.0f;
     bool relativeDrag = false;
