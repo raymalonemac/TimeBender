@@ -8,23 +8,23 @@ juce::AudioProcessorValueTreeState::ParameterLayout TimeBenderProcessor::createL
     std::vector<std::unique_ptr<RangedAudioParameter>> p;
 
     p.push_back (std::make_unique<AudioParameterFloat> (
-        ParameterID { "shift", 1 }, "Shift",
+        ParameterID { "shift", 1 }, "Offset",
         NormalisableRange<float> (-100.0f, 100.0f, 0.25f), 0.0f,
         AudioParameterFloatAttributes().withLabel ("ms")
             .withStringFromValueFunction ([] (float v, int) { return String (v > 0.0f ? "+" : "") + String (v, 2) + " ms"; })));
 
     p.push_back (std::make_unique<AudioParameterFloat> (
-        ParameterID { "shuffle", 1 }, "Shuffle",
+        ParameterID { "shuffle", 1 }, "Groove",
         NormalisableRange<float> (0.0f, 100.0f, 0.1f), 0.0f,
         AudioParameterFloatAttributes().withLabel ("%")));
 
     p.push_back (std::make_unique<AudioParameterChoice> (
-        ParameterID { "mul", 1 }, "Clock Multiplier", StringArray { "0.5x", "1x", "2x", "4x" }, 1));
+        ParameterID { "mul", 1 }, "Clock Rate", StringArray { "0.5x", "1x", "2x", "4x" }, 1));
 
     StringArray profileNames;
     for (auto& prof : swing::profiles())
         profileNames.add (prof.name);
-    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "profile", 1 }, "Shuffle Profile", profileNames, 0));
+    p.push_back (std::make_unique<AudioParameterChoice> (ParameterID { "profile", 1 }, "Groove Feel", profileNames, 0));
 
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "transport", 1 }, "Send Transport", true));
     p.push_back (std::make_unique<AudioParameterBool> (ParameterID { "active", 1 }, "Clock Active", true));

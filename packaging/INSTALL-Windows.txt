@@ -1,0 +1,12 @@
+TimeBender for Windows (64-bit VST3)
+
+1. Copy the whole TimeBender.vst3 folder to:
+   C:\Program Files\Common Files\VST3\
+
+2. Restart your DAW and rescan plugins.
+
+Use: put TimeBender on any track, pick the MIDI port of your drum machine or
+sequencer, and turn off your DAW's own MIDI clock sync to that port.
+Note: on Windows a MIDI port can usually be opened by only one program at a
+time, so the DAW must not have that output port enabled.
+Presets live in %APPDATA%\TimeBender\Presets

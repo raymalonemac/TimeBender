@@ -1,21 +1,35 @@
 #include "ClockEngine.h"
 #include "SwingProfiles.h"
-#include <mach/mach_time.h>
 #include <cmath>
 #include <cstdlib>
+#include <algorithm>
+#include <cstring>
+#include <deque>
+#include <thread>
 
-#pragma clang diagnostic ignored "-Wdeprecated-declarations" // MIDIPacketList API: deprecated, still fully supported
+#if JUCE_MAC
+ #include <mach/mach_time.h>
+ #pragma clang diagnostic ignored "-Wdeprecated-declarations" // MIDIPacketList API: deprecated, still fully supported
+#elif JUCE_WINDOWS
+ #ifndef NOMINMAX
+  #define NOMINMAX
+ #endif
+ #include <windows.h>
+ #include <mmsystem.h>
+ #pragma comment (lib, "winmm.lib")
+#endif
 
 namespace
 {
     constexpr int64_t kMs                  = 1'000'000;
-    constexpr int64_t kLookaheadNs         = 10 * kMs;   // how far ahead ticks are handed to CoreMIDI
+    constexpr int64_t kLookaheadNs         = 10 * kMs;   // how far ahead ticks are handed to the output
     constexpr int64_t kStaleNs             = 300 * kMs;  // no processBlock for this long = stopped
     constexpr int64_t kHostTimeToleranceNs = 200 * kMs;  // sanity window for host-supplied timestamps
     constexpr double  kRelocateMs          = 30.0;       // timeline jump bigger than this = locate/loop
     constexpr double  kPllAlpha            = 0.05;       // phase smoothing of the host timeline
     constexpr double  kShiftSlew           = 0.15;       // ms of shift change per ms of real time
 
+   #if JUCE_MAC
     const mach_timebase_info_data_t& timebase()
     {
         static const mach_timebase_info_data_t tb = [] { mach_timebase_info_data_t t {}; mach_timebase_info (&t); return t; }();
@@ -24,6 +38,13 @@ namespace
     int64_t  machToNs (uint64_t m) { return (int64_t) ((__uint128_t) m * timebase().numer / timebase().denom); }
     uint64_t nsToMach (int64_t ns) { return ns <= 0 ? 0 : (uint64_t) ((__uint128_t) ns * timebase().denom / timebase().numer); }
     int64_t  nowNs() { return machToNs (mach_absolute_time()); }
+   #else
+    int64_t nowNs()
+    {
+        static const double nsPerTick = 1.0e9 / (double) juce::Time::getHighResolutionTicksPerSecond();
+        return (int64_t) ((double) juce::Time::getHighResolutionTicks() * nsPerTick);
+    }
+   #endif
 
     std::atomic<int> instanceCounter { 0 };
 }
@@ -34,13 +55,97 @@ double ClockEngine::mulFor (int index) noexcept
     return m[juce::jlimit (0, 3, index)];
 }
 
+#if ! JUCE_MAC
+//==============================================================================
+// Releases queued MIDI messages at their exact time (no timestamped MIDI API on Windows).
+class ClockEngine::Dispatcher : public juce::Thread
+{
+public:
+    explicit Dispatcher (ClockEngine& e) : juce::Thread ("TimeBender MIDI out"), owner (e)
+    {
+        startThread (juce::Thread::Priority::highest);
+    }
+    ~Dispatcher() override { stopThread (1000); }
+
+    void push (const uint8_t* data, int size, int64_t t)
+    {
+        {
+            const juce::ScopedLock sl (lock);
+            Event ev;
+            ev.t = t;
+            ev.size = juce::jmin (size, 3);
+            std::memcpy (ev.data, data, (size_t) ev.size);
+            auto it = std::upper_bound (queue.begin(), queue.end(), t, [] (int64_t v, const Event& x) { return v < x.t; });
+            queue.insert (it, ev);
+        }
+        notify();
+    }
+
+    void clear() { const juce::ScopedLock sl (lock); queue.clear(); }
+
+    void run() override
+    {
+        while (! threadShouldExit())
+        {
+            int64_t next = -1;
+            {
+                const juce::ScopedLock sl (lock);
+                if (! queue.empty())
+                    next = queue.front().t;
+            }
+
+            if (next < 0) { wait (5); continue; }
+
+            const int64_t ahead = next - nowNs();
+            if (ahead > 2 * kMs)
+            {
+                wait ((int) ((ahead - 1'500'000) / kMs)); // coarse sleep, woken early by push()
+                continue;
+            }
+
+            while (nowNs() < next && ! threadShouldExit())
+                std::this_thread::yield();               // fine landing
+
+            const juce::ScopedLock sl (lock);
+            const auto now = nowNs();
+            while (! queue.empty() && queue.front().t <= now)
+            {
+                owner.sendNow (queue.front().data, queue.front().size);
+                queue.pop_front();
+            }
+        }
+    }
+
+private:
+    struct Event { int64_t t = 0; uint8_t data[3] {}; int size = 0; };
+    ClockEngine& owner;
+    juce::CriticalSection lock;
+    std::deque<Event> queue;
+};
+
+void ClockEngine::sendNow (const uint8_t* data, int size)
+{
+    const juce::ScopedLock sl (midiLock);
+    if (output != nullptr)
+        output->sendMessageNow (juce::MidiMessage (data, size));
+}
+#endif
+
+//==============================================================================
 ClockEngine::ClockEngine (Params p) : juce::Thread ("TimeBender clock"), params (p)
 {
     virtualName = "TimeBender " + juce::String (++instanceCounter);
 
+   #if JUCE_MAC
     MIDIClientCreate (CFSTR ("TimeBender"), nullptr, nullptr, &client);
     if (client != 0)
         MIDIOutputPortCreate (client, CFSTR ("TimeBender Out"), &outPort);
+   #else
+    #if JUCE_WINDOWS
+     timeBeginPeriod (1); // 1 ms scheduler granularity for the dispatcher
+    #endif
+    dispatcher = std::make_unique<Dispatcher> (*this);
+   #endif
 
     startThread (juce::Thread::Priority::highest);
     startTimer (1000);
@@ -52,12 +157,31 @@ ClockEngine::~ClockEngine()
     stopThread (1000);
 
     if (running)
+    {
+        flush();
+       #if JUCE_MAC
         stopClock (nowNs(), params.transport->load() > 0.5f);
+       #else
+        if (params.transport->load() > 0.5f) { const uint8_t stop[] { 0xFC }; sendNow (stop, 1); }
+        running = false;
+       #endif
+    }
 
+   #if JUCE_MAC
     const juce::ScopedLock sl (midiLock);
     if (virtualSource != 0) MIDIEndpointDispose (virtualSource);
     if (outPort != 0)       MIDIPortDispose (outPort);
     if (client != 0)        MIDIClientDispose (client);
+   #else
+    dispatcher.reset();
+    {
+        const juce::ScopedLock sl (midiLock);
+        output.reset();
+    }
+    #if JUCE_WINDOWS
+     timeEndPeriod (1);
+    #endif
+   #endif
 }
 
 //==============================================================================
@@ -277,6 +401,8 @@ void ClockEngine::scheduleTicks (int64_t now)
 }
 
 //==============================================================================
+#if JUCE_MAC
+
 void ClockEngine::send (const uint8_t* data, int size, int64_t timeNs)
 {
     alignas (8) Byte buffer[128];
@@ -305,7 +431,6 @@ void ClockEngine::flush()
         MIDIFlushOutput (dest);
 }
 
-//==============================================================================
 juce::Array<ClockEngine::Port> ClockEngine::listPorts()
 {
     juce::Array<Port> ports;
@@ -384,30 +509,112 @@ bool ClockEngine::resolvePort()
     return false;
 }
 
-void ClockEngine::timerCallback()
+void ClockEngine::checkPortStillPresent()
 {
+    const juce::ScopedLock sl (midiLock);
+    if (! useVirtual && dest != 0)
     {
-        const juce::ScopedLock sl (midiLock);
-        if (! useVirtual && dest != 0)
-        {
-            SInt32 uid = 0;
-            if (MIDIObjectGetIntegerProperty (dest, kMIDIPropertyUniqueID, &uid) != noErr)
-                dest = 0; // unplugged
-        }
+        SInt32 uid = 0;
+        if (MIDIObjectGetIntegerProperty (dest, kMIDIPropertyUniqueID, &uid) != noErr)
+            dest = 0; // unplugged
     }
-
-    if (resolvePort())
-        restartRequested = true; // replugged: resync position
 }
-
-juce::String ClockEngine::getPortId() const   { const juce::ScopedLock sl (midiLock); return portId; }
-juce::String ClockEngine::getPortName() const { const juce::ScopedLock sl (midiLock); return portName; }
 
 bool ClockEngine::isPortConnected() const
 {
     const juce::ScopedLock sl (midiLock);
     return useVirtual ? virtualSource != 0 : dest != 0;
 }
+
+#else // Windows (and anything non-Apple): JUCE MidiOutput + dispatcher
+
+void ClockEngine::send (const uint8_t* data, int size, int64_t timeNs)
+{
+    if (dispatcher != nullptr)
+        dispatcher->push (data, size, timeNs);
+}
+
+void ClockEngine::flush()
+{
+    if (dispatcher != nullptr)
+        dispatcher->clear();
+}
+
+juce::Array<ClockEngine::Port> ClockEngine::listPorts()
+{
+    juce::Array<Port> ports;
+    for (const auto& d : juce::MidiOutput::getAvailableDevices())
+        ports.add ({ d.identifier, d.name });
+    return ports;
+}
+
+void ClockEngine::setPort (const juce::String& id, const juce::String& name)
+{
+    flush();
+    {
+        const juce::ScopedLock sl (midiLock);
+        if (output != nullptr)
+        {
+            output->sendMessageNow (juce::MidiMessage::midiStop()); // park the device we're leaving
+            output.reset();
+        }
+        portId     = id == virtualPortId ? juce::String() : id;
+        portName   = name;
+        useVirtual = false;
+    }
+
+    resolvePort();
+    restartRequested = true;
+}
+
+bool ClockEngine::resolvePort()
+{
+    const juce::ScopedLock sl (midiLock);
+    if (output != nullptr || portId.isEmpty())
+        return false;
+
+    for (const auto& d : juce::MidiOutput::getAvailableDevices())
+    {
+        if (d.identifier == portId)
+        {
+            output = juce::MidiOutput::openDevice (d.identifier);
+            return output != nullptr;
+        }
+    }
+    return false;
+}
+
+void ClockEngine::checkPortStillPresent()
+{
+    const juce::ScopedLock sl (midiLock);
+    if (output == nullptr)
+        return;
+
+    for (const auto& d : juce::MidiOutput::getAvailableDevices())
+        if (d.identifier == portId)
+            return;
+
+    output.reset(); // unplugged
+}
+
+bool ClockEngine::isPortConnected() const
+{
+    const juce::ScopedLock sl (midiLock);
+    return output != nullptr;
+}
+
+#endif
+
+//==============================================================================
+void ClockEngine::timerCallback()
+{
+    checkPortStillPresent();
+    if (resolvePort())
+        restartRequested = true; // replugged: resync position
+}
+
+juce::String ClockEngine::getPortId() const   { const juce::ScopedLock sl (midiLock); return portId; }
+juce::String ClockEngine::getPortName() const { const juce::ScopedLock sl (midiLock); return portName; }
 
 ClockEngine::Status ClockEngine::getStatus() const noexcept
 {

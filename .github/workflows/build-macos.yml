@@ -1,11 +1,14 @@
-name: Build macOS (Universal)
+name: Build TimeBender (macOS + Windows)
+
+permissions:
+  contents: write
 
 on:
   push:
   workflow_dispatch:
 
 jobs:
-  build:
+  macos:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
@@ -28,12 +31,61 @@ jobs:
 
       - name: Package
         run: |
-          mkdir dist
-          cp -R build/TimeBender_artefacts/Release/AU/TimeBender.component dist/
-          cp -R build/TimeBender_artefacts/Release/VST3/TimeBender.vst3 dist/
-          cd dist && ditto -c -k --keepParent . ../TimeBender-macOS-universal.zip
+          mkdir -p dist/TimeBender
+          cp -R build/TimeBender_artefacts/Release/AU/TimeBender.component dist/TimeBender/
+          cp -R build/TimeBender_artefacts/Release/VST3/TimeBender.vst3 dist/TimeBender/
+          cp packaging/INSTALL-macOS.txt dist/TimeBender/INSTALL.txt
+          cd dist && ditto -c -k --keepParent TimeBender ../TimeBender-macOS-universal.zip
 
       - uses: actions/upload-artifact@v4
         with:
           name: TimeBender-macOS-universal
           path: TimeBender-macOS-universal.zip
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Configure
+        run: cmake -B build -A x64
+
+      - name: Build
+        run: cmake --build build --config Release --parallel 4
+
+      - name: Package
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist/TimeBender | Out-Null
+          Copy-Item -Recurse build/TimeBender_artefacts/Release/VST3/TimeBender.vst3 dist/TimeBender/
+          Copy-Item packaging/INSTALL-Windows.txt dist/TimeBender/INSTALL.txt
+          Compress-Archive -Path dist/TimeBender -DestinationPath TimeBender-Windows-x64.zip
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TimeBender-Windows-x64
+          path: TimeBender-Windows-x64.zip
+
+  release:
+    # Publishes both builds as the latest GitHub release, so these links always work:
+    #   https://github.com/raymalonemac/TimeBender/releases/latest/download/TimeBender-macOS-universal.zip
+    #   https://github.com/raymalonemac/TimeBender/releases/latest/download/TimeBender-Windows-x64.zip
+    needs: [macos, windows]
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: out
+          merge-multiple: true
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release delete build --cleanup-tag --yes || true
+          gh release create build out/TimeBender-macOS-universal.zip out/TimeBender-Windows-x64.zip \
+            --target "${{ github.sha }}" --latest \
+            --title "TimeBender (build ${{ github.run_number }})" \
+            --notes "macOS: universal AU + VST3 (Apple Silicon and Intel). Windows: 64-bit VST3. See INSTALL.txt inside each zip."

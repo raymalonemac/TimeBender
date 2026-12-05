@@ -15,12 +15,20 @@ FetchContent_Declare(JUCE
     GIT_SHALLOW    TRUE)
 FetchContent_MakeAvailable(JUCE)
 
+if(APPLE)
+    set(TB_FORMATS AU VST3)
+    set(TB_COPY TRUE)
+else()
+    set(TB_FORMATS VST3)
+    set(TB_COPY FALSE)
+endif()
+
 juce_add_plugin(TimeBender
     COMPANY_NAME                "Ray"
     BUNDLE_ID                   "com.ray.timebender"
     PLUGIN_MANUFACTURER_CODE    Rayx
     PLUGIN_CODE                 Tmbd
-    FORMATS                     AU VST3
+    FORMATS                     ${TB_FORMATS}
     PRODUCT_NAME                "TimeBender"
     IS_SYNTH                    FALSE
     NEEDS_MIDI_INPUT            FALSE
@@ -29,7 +37,7 @@ juce_add_plugin(TimeBender
     EDITOR_WANTS_KEYBOARD_FOCUS TRUE
     AU_MAIN_TYPE                kAudioUnitType_Effect
     VST3_CATEGORIES             Fx Tools
-    COPY_PLUGIN_AFTER_BUILD     TRUE)
+    COPY_PLUGIN_AFTER_BUILD     ${TB_COPY})
 
 target_sources(TimeBender PRIVATE
     Source/ClockEngine.cpp
@@ -46,8 +54,11 @@ target_link_libraries(TimeBender
     PRIVATE
         juce::juce_audio_utils
         juce::juce_audio_processors
-        "-framework CoreMIDI"
     PUBLIC
         juce::juce_recommended_config_flags
         juce::juce_recommended_lto_flags
         juce::juce_recommended_warning_flags)
+
+if(APPLE)
+    target_link_libraries(TimeBender PRIVATE "-framework CoreMIDI")
+endif()

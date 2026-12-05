@@ -1,5 +1,13 @@
 # TimeBender: MIDI clock shift and shuffle (AU / VST3, macOS)
 
+## Download
+
+- **macOS** (Apple Silicon + Intel, AU + VST3): [TimeBender-macOS-universal.zip](https://github.com/raymalonemac/TimeBender/releases/latest/download/TimeBender-macOS-universal.zip)
+- **Windows** (64-bit VST3): [TimeBender-Windows-x64.zip](https://github.com/raymalonemac/TimeBender/releases/latest/download/TimeBender-Windows-x64.zip)
+
+Install steps are in `INSTALL.txt` inside each zip.
+
+
 TimeBender is an audio-effect plugin that passes audio through unchanged. It reads the host transport, builds its own MIDI clock (24 PPQN × the mul setting) on a high-priority thread, and sends that clock straight to a CoreMIDI port with hardware timestamps. It also sends Start, Stop and Song Position Pointer messages, so loops and locates stay in sync.
 
 ## Build (macOS 11+, Apple Silicon or Intel)

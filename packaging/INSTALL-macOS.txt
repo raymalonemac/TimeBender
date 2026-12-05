@@ -1,0 +1,16 @@
+TimeBender for macOS (Apple Silicon + Intel)
+
+1. Copy TimeBender.component to  ~/Library/Audio/Plug-Ins/Components/
+   Copy TimeBender.vst3      to  ~/Library/Audio/Plug-Ins/VST3/
+
+2. The plugin isn't signed with a paid Apple certificate, so macOS blocks it
+   at first. Open Terminal and run:
+
+   xattr -cr ~/Library/Audio/Plug-Ins/Components/TimeBender.component ~/Library/Audio/Plug-Ins/VST3/TimeBender.vst3
+   killall -9 AudioComponentRegistrar
+
+3. Restart your DAW and rescan plugins.
+
+Use: put TimeBender on any track, pick the MIDI port of your drum machine or
+sequencer, and turn off your DAW's own MIDI clock sync to that port.
+Presets live in ~/Library/Application Support/TimeBender/Presets

@@ -1,12 +1,17 @@
 #pragma once
 #include <juce_core/juce_core.h>
 #include <juce_events/juce_events.h>
-#include <CoreMIDI/CoreMIDI.h>
+#include <juce_audio_devices/juce_audio_devices.h>
 #include <atomic>
 
-// Generates MIDI clock from the host timeline on its own high-priority thread
-// and sends it straight to a CoreMIDI destination (or a virtual source) with
-// hardware timestamps, so shift/shuffle are sample-independent and jitter-free.
+#if JUCE_MAC
+ #include <CoreMIDI/CoreMIDI.h>
+#endif
+
+// Generates MIDI clock from the host timeline on its own high-priority thread.
+//  - macOS:   sends straight to CoreMIDI with hardware timestamps (+ optional virtual source).
+//  - Windows: sends through JUCE MidiOutput via a dispatcher thread that releases each
+//             message at its exact time (sleep, then a short spin for the last ~1.5 ms).
 class ClockEngine : private juce::Thread,
                     private juce::Timer
 {
@@ -23,6 +28,11 @@ public:
 
     struct Port { juce::String id, name; };
     static constexpr const char* virtualPortId = "virtual";
+   #if JUCE_MAC
+    static constexpr bool supportsVirtualPort() noexcept { return true; }
+   #else
+    static constexpr bool supportsVirtualPort() noexcept { return false; }
+   #endif
 
     explicit ClockEngine (Params);
     ~ClockEngine() override;
@@ -64,6 +74,7 @@ private:
     void send (const uint8_t* data, int size, int64_t timeNs);
     void flush();
     bool resolvePort();
+    void checkPortStillPresent();
 
     Params params;
 
@@ -90,13 +101,22 @@ private:
     std::atomic<uint32_t> stTicks { 0 };
     std::atomic<int>      stTpq { 24 };
 
-    // CoreMIDI
+    // MIDI output
     mutable juce::CriticalSection midiLock;
+    bool useVirtual = false;
+    juce::String portId, portName, virtualName;
+
+   #if JUCE_MAC
     MIDIClientRef   client = 0;
     MIDIPortRef     outPort = 0;
     MIDIEndpointRef dest = 0, virtualSource = 0;
-    bool useVirtual = false;
-    juce::String portId, portName, virtualName;
+   #else
+    class Dispatcher;
+    friend class Dispatcher;
+    void sendNow (const uint8_t* data, int size);
+    std::unique_ptr<juce::MidiOutput> output;
+    std::unique_ptr<Dispatcher> dispatcher;
+   #endif
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (ClockEngine)
 };

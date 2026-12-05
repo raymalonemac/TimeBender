@@ -11,11 +11,11 @@ namespace
         { "Tight +2 ms",            2.0f,   0.0f, 1, 0 },
         { "Laid Back +12 ms",      12.0f,   0.0f, 1, 0 },
         { "Push -8 ms",            -8.0f,   0.0f, 1, 0 },
-        { "Swing 54 (12-Bit)",      0.0f,  20.0f, 1, 2 },
+        { "Swing 54 (SP)",      0.0f,  20.0f, 1, 2 },
         { "Swing 58 (MP)",          0.0f,  32.0f, 1, 1 },
         { "Swing 62 (MP)",          0.0f,  48.0f, 1, 1 },
         { "Swing 66 (TR)",          0.0f,  66.7f, 1, 3 },
-        { "Hard Swing 71 (12-Bit)", 0.0f, 100.0f, 1, 2 },
+        { "Hard Swing 71 (SP)", 0.0f, 100.0f, 1, 2 },
         { "Triplet Feel",           0.0f, 100.0f, 1, 6 },
         { "Lazy 8ths 58",           0.0f,  32.0f, 1, 4 },
         { "Half-Time Clock",        0.0f,   0.0f, 0, 0 },
@@ -51,8 +51,13 @@ int PresetManager::getNumFactory() const { return (int) std::size (factoryPreset
 
 juce::File PresetManager::getFolder() const
 {
-    return juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory) // ~/Library on macOS
-               .getChildFile ("Application Support/TimeBender/Presets");
+    // macOS: ~/Library/Application Support/TimeBender/Presets
+    // Windows: %APPDATA%\TimeBender\Presets
+    auto base = juce::File::getSpecialLocation (juce::File::userApplicationDataDirectory);
+   #if JUCE_MAC
+    base = base.getChildFile ("Application Support");
+   #endif
+    return base.getChildFile ("TimeBender").getChildFile ("Presets");
 }
 
 void PresetManager::refresh()
