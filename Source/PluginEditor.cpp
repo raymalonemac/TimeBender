@@ -210,7 +210,7 @@ Line<float> DiagonalFader::rail() const
     return { sq.getBottomLeft(), sq.getTopRight() };
 }
 
-float DiagonalFader::project (Point<float> pt) const
+float DiagonalFader::project (juce::Point<float> pt) const
 {
     const auto l = rail();
     const auto d = l.getEnd() - l.getStart();
@@ -267,7 +267,7 @@ void DiagonalFader::paint (Graphics& g)
     const auto l = rail();
     const auto a = l.getStart(), b = l.getEnd();
     const auto dir = (b - a) / l.getLength();
-    const Point<float> perp { dir.y, -dir.x };          // towards the upper-left
+    const juce::Point<float> perp { dir.y, -dir.x };          // towards the upper-left
     const float n = norm();
     auto at = [&] (float t) { return a + (b - a) * t; };
 
