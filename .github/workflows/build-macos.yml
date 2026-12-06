@@ -37,10 +37,26 @@ jobs:
           cp packaging/INSTALL-macOS.txt dist/TimeBender/INSTALL.txt
           cd dist && ditto -c -k --keepParent TimeBender ../TimeBender-macOS-universal.zip
 
+      - name: Build installer (.pkg)
+        run: |
+          mkdir -p pkgroot/Library/Audio/Plug-Ins/Components pkgroot/Library/Audio/Plug-Ins/VST3
+          cp -R build/TimeBender_artefacts/Release/AU/TimeBender.component pkgroot/Library/Audio/Plug-Ins/Components/
+          cp -R build/TimeBender_artefacts/Release/VST3/TimeBender.vst3 pkgroot/Library/Audio/Plug-Ins/VST3/
+          # install exactly into the standard folders (never "relocate" to an older copy elsewhere)
+          pkgbuild --analyze --root pkgroot components.plist
+          i=0; while /usr/libexec/PlistBuddy -c "Print :$i" components.plist >/dev/null 2>&1; do
+            /usr/libexec/PlistBuddy -c "Set :$i:BundleIsRelocatable false" components.plist; i=$((i+1)); done
+          pkgbuild --root pkgroot --component-plist components.plist --install-location / \
+            --scripts packaging/pkg-scripts --identifier com.raymalone.timebender --version "1.0.${{ github.run_number }}" \
+            TimeBender-macOS-Installer.pkg
+          pkgutil --payload-files TimeBender-macOS-Installer.pkg
+
       - uses: actions/upload-artifact@v4
         with:
           name: TimeBender-macOS-universal
-          path: TimeBender-macOS-universal.zip
+          path: |
+            TimeBender-macOS-universal.zip
+            TimeBender-macOS-Installer.pkg
 
   windows:
     runs-on: windows-latest
@@ -61,13 +77,24 @@ jobs:
           Copy-Item packaging/INSTALL-Windows.txt dist/TimeBender/INSTALL.txt
           Compress-Archive -Path dist/TimeBender -DestinationPath TimeBender-Windows-x64.zip
 
+      - name: Build installer (.exe)
+        shell: pwsh
+        run: |
+          choco install innosetup -y --no-progress
+          & "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" "/DAppVer=1.0.${{ github.run_number }}" packaging\installer.iss
+          if (!(Test-Path TimeBender-Windows-Setup.exe)) { throw "installer not built" }
+
       - uses: actions/upload-artifact@v4
         with:
           name: TimeBender-Windows-x64
-          path: TimeBender-Windows-x64.zip
+          path: |
+            TimeBender-Windows-x64.zip
+            TimeBender-Windows-Setup.exe
 
   release:
     # Publishes both builds as a new numbered release marked "latest", so these links always work:
+    #   https://github.com/raymalonemac/TimeBender/releases/latest/download/TimeBender-macOS-Installer.pkg
+    #   https://github.com/raymalonemac/TimeBender/releases/latest/download/TimeBender-Windows-Setup.exe
     #   https://github.com/raymalonemac/TimeBender/releases/latest/download/TimeBender-macOS-universal.zip
     #   https://github.com/raymalonemac/TimeBender/releases/latest/download/TimeBender-Windows-x64.zip
     needs: [macos, windows]
@@ -86,7 +113,7 @@ jobs:
         run: |
           # A new numbered release every build; older ones are kept so download counts add up.
           TAG="v1.0.${{ github.run_number }}"
-          gh release create "$TAG" out/TimeBender-macOS-universal.zip out/TimeBender-Windows-x64.zip \
+          gh release create "$TAG" out/TimeBender-macOS-Installer.pkg out/TimeBender-Windows-Setup.exe out/TimeBender-macOS-universal.zip out/TimeBender-Windows-x64.zip \
             --target "${{ github.sha }}" --latest \
             --title "TimeBender $TAG" \
-            --notes "macOS: universal AU + VST3 (Apple Silicon and Intel). Windows: 64-bit VST3. See INSTALL.txt inside each zip."
+            --notes "Installers: TimeBender-macOS-Installer.pkg (universal AU + VST3, Apple Silicon and Intel) and TimeBender-Windows-Setup.exe (64-bit VST3). The zips hold the same plug-ins for manual install; see INSTALL.txt inside."
